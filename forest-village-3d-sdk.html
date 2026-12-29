@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Timber Town</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:#1d4a2a;color:#fff;font:700 14px system-ui,sans-serif}
+body{display:flex;flex-direction:column}
+#top{display:flex;justify-content:space-around;padding:10px 4px;background:#12301c;font-size:15px}
+#wrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+#msg{text-align:center;padding:5px;color:#ffe27a;min-height:28px}
+#bar{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:8px}
+button,#play{border:0;border-radius:14px;padding:9px 2px;color:#fff;background:#8a5a32;box-shadow:0 5px 0 #4d2f17;font:inherit}
+button.on{background:#ff8a00;box-shadow:0 5px 0 #b35400}
+#start{position:fixed;inset:0;background:#12301cf5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px}
+#start h1{font-size:42px;color:#ffd23f;text-shadow:0 5px 0 #8a3410}
+#play{display:block;width:240px;padding:16px;font-size:22px;text-decoration:none;background:#ff4f8b;box-shadow:0 6px 0 #a8235a}
+</style><script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script></head><body>
+<div id="top"></div>
+<div id="wrap"><canvas id="c"></canvas></div>
+<div id="msg">Tap trees to chop wood!</div>
+<div id="bar"></div>
+<div id="start"><h1>🌲 Timber Town</h1><p>Chop the forest. Build your village.</p>
+<a id="play" href="https://uplcm.com/4/12523837" target="_blank" rel="noopener sponsored">▶ PLAY</a>
+<small>Tapping PLAY opens an ad in a new tab</small></div>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d');
+const C=9,R=11,KEY='timber_v1';
+let S,T=40,sel='',work=[],pops=[],ac,on=false,last=0,timer=0;
+const B={house:{n:'🏠 House',w:20,f:0},farm:{n:'🌾 Farm',w:30,f:0},market:{n:'🏪 Market',w:60,f:30},axe:{n:'🪓 Axe',gd:25},boot:{n:'👢 Speed',gd:40},mute:{n:'🔊 Sound'}};
+function forest(){
+  return Array.from({length:C*R},(_,i)=>{const x=i%C,y=i/C|0,d=Math.max(Math.abs(x-4),Math.abs(y-5));
+    return d<2?0:{hp:d*2,max:d*2}});
+}
+function fresh(level){const t=forest();t[49]={b:'house'};return{t,w:0,f:0,gd:0,axe:1,boot:1,level,mute:false}}
+try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!S||!S.t)S=fresh(1);
+const count=k=>S.t.filter(t=>t&&t.b===k).length;
+function cost(k){
+  const n=k==='axe'?S.axe-1:k==='boot'?S.boot-1:count(k)-(k==='house'?1:0),m=Math.pow(1.6,n),b=B[k];
+  return{w:Math.round((b.w||0)*m),f:Math.round((b.f||0)*m),gd:Math.round((b.gd||0)*m)};
+}
+function sound(f,d,type){
+  if(!ac||S.mute||sdkMute||adOn)return;
+  const o=ac.createOscillator(),v=ac.createGain(),t=ac.currentTime;
+  o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f/2,t+d);
+  v.gain.setValueAtTime(.2,t);v.gain.exponentialRampToValueAtTime(.001,t+d);
+  o.connect(v).connect(ac.destination);o.start();o.stop(t+d);
+}
+const say=m=>$('msg').textContent=m;
+function chop(i,dmg){
+  const t=S.t[i];if(!t||t.b)return;
+  t.hp-=dmg;t.shake=.2;
+  for(let k=0;k<6;k++)bits.push({x:(i%C+.5)*T,y:((i/C|0)+.5)*T,vx:Math.random()*120-60,vy:-Math.random()*120,l:.6,c:k%2?'#c98a4b':'#7ddc5a'});sound(180,.08,'square');
+  const gain=Math.ceil(dmg*(1+(S.level-1)*.25));S.w+=gain;
+  pops.push({x:(i%C+.5)*T,y:(i/C|0)*T+8,s:'+'+gain+'🪵',l:1});
+  if(t.hp<=0){S.t[i]=0;sound(320,.3,'sawtooth');
+    if(!S.t.some(t=>t&&!t.b)){S=Object.assign(fresh(S.level+1),{mute:S.mute});work=[];say('🎉 Forest cleared! Level '+S.level+': more wood per chop');levelBreak()}}
+  hud();
+}
+let sdk=null,sdkMute=false,adOn=false,bits=[];
+(async()=>{try{const c=window.CrazyGames.SDK;await c.init();c.game.loadingStart();
+  sdkMute=!!c.game.settings.muteAudio;c.game.addSettingsChangeListener(v=>sdkMute=!!v.muteAudio);
+  c.game.loadingStop();sdk=c;if(on)c.game.gameplayStart()}catch(e){}})();
+function levelBreak(){
+  if(!sdk)return;
+  const end=()=>{adOn=false;ac&&ac.resume();sdk.game.gameplayStart()};
+  try{sdk.game.happytime();sdk.game.gameplayStop();adOn=true;
+    sdk.ad.requestAd('midgame',{adStarted:()=>ac&&ac.suspend(),adFinished:end,adError:end})}catch(e){end()}
+}
+function hud(){
+  $('top').innerHTML=`<span>🪵 ${S.w|0}</span><span>🌾 ${S.f|0}</span><span>🪙 ${S.gd|0}</span><span>👷 ${count('house')}</span><span>⭐ ${S.level}</span>`;
+  [...$('bar').children].forEach(el=>{
+    const k=el.dataset.k;let t=B[k].n;
+    if(k==='mute')t=S.mute?'🔇 Muted':t;else{const c=cost(k);t+='<br><small>'+(c.w?c.w+'🪵 ':'')+(c.f?c.f+'🌾':'')+(c.gd?c.gd+'🪙':'')+'</small>'}
+    if(el.innerHTML!==t)el.innerHTML=t;el.className=sel===k?'on':'';
+  });
+}
+const can=c=>S.w>=c.w&&S.f>=c.f&&S.gd>=c.gd;
+const pay=c=>{S.w-=c.w;S.f-=c.f;S.gd-=c.gd};
+Object.keys(B).forEach(k=>{
+  const el=document.createElement('button');el.dataset.k=k;$('bar').append(el);
+  el.onclick=()=>{
+    if(k==='mute')S.mute=!S.mute;
+    else if(k==='axe'||k==='boot'){const c=cost(k);if(can(c)){pay(c);S[k]++;sound(700,.2,'triangle');say('Upgraded!')}else say('Not enough coins. Build a Market!')}
+    else{sel=sel===k?'':k;say(sel?'Tap empty grass to build':'')}
+    hud();
+  };
+});
+cv.onpointerdown=e=>{
+  const r=cv.getBoundingClientRect(),x=(e.clientX-r.left)/T|0,y=(e.clientY-r.top)/T|0,i=y*C+x;
+  if(x<0||x>=C||y<0||y>=R)return;
+  if(S.t[i]&&!S.t[i].b)return chop(i,S.axe);
+  if(sel&&!S.t[i]){const c=cost(sel);if(can(c)){pay(c);S.t[i]={b:sel};sound(520,.25,'sine');say('Built!');sel=''}else say('Not enough resources')}
+  hud();
+};
+function update(dt){
+  S.f+=count('farm')*dt;
+  const m=count('market'),use=Math.min(S.w,m*dt);S.w-=use;S.gd+=use;
+  const n=Math.min(count('house'),20),fed=S.f>0;S.f=Math.max(0,S.f-n*.15*dt);
+  const home=S.t.findIndex(t=>t&&t.b==='house');
+  while(work.length<n)work.push({x:home%C,y:home/C|0,cd:0,to:-1});
+  work.length=n;
+  work.forEach(p=>{
+    if(!S.t[p.to]||S.t[p.to].b){
+      let best=1e9;p.to=-1;
+      S.t.forEach((t,i)=>{if(t&&!t.b){const d=Math.hypot(i%C-p.x,(i/C|0)-p.y)+Math.random();if(d<best){best=d;p.to=i}}});
+      if(p.to<0)return;
+    }
+    const dx=p.to%C-p.x,dy=(p.to/C|0)-p.y,d=Math.hypot(dx,dy),v=(.8+S.boot*.3)*(fed?1.5:1)*dt;
+    if(d>.6){p.x+=dx/d*v;p.y+=dy/d*v}else if((p.cd-=dt)<=0){p.cd=fed?1:1.6;chop(p.to,1)}
+  });
+}
+function circ(x,y,r,c){g.fillStyle=c;g.beginPath();g.arc(x,y,r,0,7);g.fill()}
+function poly(c,...p){g.fillStyle=c;g.beginPath();g.moveTo(p[0],p[1]);for(let k=2;k<p.length;k+=2)g.lineTo(p[k],p[k+1]);g.fill()}
+function ball(x,y,r,c){const q=g.createRadialGradient(x-r*.4,y-r*.4,r*.1,x,y,r);q.addColorStop(0,'#b8f59a');q.addColorStop(.45,c);q.addColorStop(1,'#0d3a1e');circ(x,y,r,q)}
+function box(x,y,w,h,c){g.fillStyle=c;g.fillRect(x,y,w,h)}
+function draw(dt){
+  S.t.forEach((t,i)=>{
+    let x=(i%C)*T,y=(i/C|0)*T;const u=T/10;
+    box(x,y,T,T,(i%2)?'#74c84e':'#67b745');box(x,y,T,2,'#ffffff22');box(x,y+T-3,T,3,'#00000022');
+    box(x+(i*7%T),y+(i*13%T),2,4,'#4f9a32');
+    if(!t)return;
+    circ(x+T*.55,y+T*.82,T*.32,'#00000030');
+    if(!t.b){
+      if(t.shake>0){t.shake-=dt;x+=Math.sin(t.shake*80)*2}
+      box(x+u*4,y+u*6,u*2,u*3,'#7a4a24');
+      const c=t.max>8?'#14502c':t.max>5?'#1f7a3d':'#2f9a46';
+      const sway=Math.sin(performance.now()/600+i)*u*.25;
+      ball(x+u*5,y+u*5.2,u*3.9,c);ball(x+u*5+sway,y+u*2.9,u*3,c);ball(x+u*5+sway*1.6,y+u*1,u*1.9,c);
+      if(t.hp<t.max){box(x+u,y,u*8,u,'#000');box(x+u,y,u*8*t.hp/t.max,u,'#ffd23f')}
+    }else if(t.b==='farm'){
+      box(x+u,y+u*2,u*8,u*8,'#4d2f17');box(x+u,y+u,u*8,u*8,'#8a5a32');for(let k=0;k<4;k++)box(x+u*1.5,y+u*(1.8+k*2),u*7,u,'#ffd23f');
+    }else{
+      const m=t.b==='market';
+      box(x+u*2,y+u*4,u*5,u*5,m?'#f4e3c1':'#e0a465');poly('#a87444',x+u*7,y+u*4,x+u*9,y+u*3,x+u*9,y+u*8,x+u*7,y+u*9);
+      poly(m?'#4f93ff':'#ee5a3f',x+u,y+u*4.5,x+u*4.5,y+u,x+u*7.5,y+u*4.5);
+      poly(m?'#2456b0':'#a83020',x+u*4.5,y+u,x+u*6.8,y+u*.2,x+u*9.8,y+u*3.5,x+u*7.5,y+u*4.5);
+      box(x+u*4,y+u*6.5,u*1.8,u*2.5,'#5a3418');
+    }
+  });
+  work.forEach(p=>{
+    const x=(p.x+.5)*T,y=(p.y+.6)*T+Math.sin(performance.now()/90+p.x*9)*2;
+    box(x-4,y-3,8,10,'#2d5fd0');circ(x,y-7,5,'#f2c29b');box(x-6,y-13,12,4,'#ffb21f');
+  });
+  bits=bits.filter(p=>(p.l-=dt)>0);
+  bits.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=400*dt;box(p.x,p.y,4,4,p.c)});
+  for(let k=0;k<3;k++){const cx=(performance.now()/60+k*170)%(C*T+120)-60;g.fillStyle='#00000012';g.beginPath();g.ellipse(cx,(k+.6)*R*T/3,60,26,0,0,7);g.fill()}
+  g.textAlign='center';g.font='800 14px system-ui';
+  pops=pops.filter(p=>(p.l-=dt)>0);
+  pops.forEach(p=>{p.y-=25*dt;g.fillStyle='#fff';g.fillText(p.s,p.x,p.y)});
+}
+function size(){
+  const r=$('wrap').getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);
+  T=Math.floor(Math.min(r.width/C,r.height/R));
+  cv.style.width=C*T+'px';cv.style.height=R*T+'px';cv.width=C*T*d;cv.height=R*T*d;g.setTransform(d,0,0,d,0,0);
+}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+function loop(now){
+  const dt=Math.min((now-last)/1000,.05)||0;last=now;
+  if(on&&!adOn){update(dt);if((timer+=dt)>.5){timer=0;hud();save()}}
+  draw(dt);requestAnimationFrame(loop);
+}
+$('play').onclick=()=>{try{ac=new(window.AudioContext||window.webkitAudioContext)()}catch(e){}$('start').style.display='none';on=true;size()};
+addEventListener('resize',size);addEventListener('pagehide',save);
+hud();size();requestAnimationFrame(loop);
+</script></body></html>
